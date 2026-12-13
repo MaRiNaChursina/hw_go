@@ -1,0 +1,176 @@
+openapi: 3.0.3
+info:
+  title: Финансовый учет personal expenses API
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Transaction:
+      type: object
+      required: [amount, category, date]
+      properties:
+        id: {type: integer, format: int64, readOnly: true}
+        amount: {type: number, format: double, example: 125.50}
+        category: {type: string, example: food}
+        description: {type: string}
+        date: {type: string, format: date}
+    Budget:
+      type: object
+      required: [category, limit]
+      properties:
+        category: {type: string}
+        limit: {type: number, format: double}
+    Error:
+      type: object
+      properties:
+        error: {type: string}
+    ImportSummary:
+      type: object
+      properties:
+        accepted: {type: integer}
+        rejected: {type: integer}
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              index: {type: integer}
+              error: {type: string}
+    Report:
+      type: object
+      properties:
+        categories: {type: object, additionalProperties: {type: number}}
+        budget_percent: {type: object, additionalProperties: {type: number}}
+        total: {type: number}
+  responses:
+    Unauthorized:
+      description: Token missing or invalid
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+security:
+  - bearerAuth: []
+paths:
+  /ping:
+    get:
+      security: []
+      responses:
+        '200': {description: pong}
+  /ready:
+    get:
+      security: []
+      responses:
+        '200': {description: Ledger available}
+        '503': {description: Ledger unavailable}
+  /api/auth/register:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '201': {description: Registered}
+        '400': {description: Invalid input or existing username}
+  /api/auth/login:
+    post:
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200': {description: JSON object with token string}
+        '401': {description: Invalid credentials}
+  /api/transactions:
+    get:
+      responses:
+        '200':
+          description: Transactions
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Transaction'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Transaction'}
+      responses:
+        '201': {description: Created transaction}
+        '400': {description: Validation error}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {description: Budget exceeded}
+  /api/transactions/bulk:
+    post:
+      parameters:
+        - in: query
+          name: workers
+          schema: {type: integer, minimum: 1, maximum: 64, default: 4}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: array, items: {$ref: '#/components/schemas/Transaction'}}
+      responses:
+        '200':
+          description: Import summary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportSummary'}
+        '504': {description: Partial summary and timeout error}
+  /api/transactions/export.csv:
+    get:
+      responses:
+        '200':
+          description: CSV with header id,amount,category,description,date
+          content:
+            text/csv:
+              schema: {type: string}
+  /api/budgets:
+    get:
+      responses:
+        '200':
+          description: Budgets
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/Budget'}}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Budget'}
+      responses:
+        '201': {description: Created or updated budget}
+        '400': {description: Invalid input}
+  /api/reports/summary:
+    get:
+      parameters:
+        - {in: query, name: from, required: true, schema: {type: string, format: date}}
+        - {in: query, name: to, required: true, schema: {type: string, format: date}}
+      responses:
+        '200':
+          description: Spending report
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}

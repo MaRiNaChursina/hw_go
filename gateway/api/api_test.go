@@ -65,3 +65,28 @@ func TestTimeout(t *testing.T) {
 	h := New(slowSummary{}, time.Millisecond)
 	request(t, h, "GET", "/api/reports/summary?from=2026-11-14&to=2026-11-14", "", 504)
 }
+
+func TestBulk(t *testing.T) {
+	h := New(service.New(memory.New(), nil), time.Second)
+	request(t, h, "POST", "/api/budgets", `{"category":"food","limit":2}`, 201)
+	r := request(t, h, "POST", "/api/transactions/bulk?workers=3", `[{"amount":1,"category":"food","date":"2026-11-14"},{"amount":1,"category":"food","date":"2026-11-14"},{"amount":1,"category":"food","date":"2026-11-14"},{"amount":0,"category":"food","date":"2026-11-14"}]`, 200)
+	var result domain.ImportSummary
+	if err := json.Unmarshal(r.Body.Bytes(), &result); err != nil || result.Accepted != 2 || result.Rejected != 2 || len(result.Errors) != 2 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	request(t, h, "POST", "/api/transactions/bulk?workers=0", `[]`, 400)
+	request(t, h, "POST", "/api/transactions/bulk", `{}`, 400)
+}
+
+type slowBulk struct{ domain.API }
+
+func (s slowBulk) BulkImport(ctx context.Context, _ string, _ []domain.Transaction, _ int) (domain.ImportSummary, error) {
+	<-ctx.Done()
+	return domain.ImportSummary{Accepted: 1, Errors: []domain.ImportError{}}, ctx.Err()
+}
+func TestBulkTimeout(t *testing.T) {
+	r := request(t, New(slowBulk{}, time.Millisecond), "POST", "/api/transactions/bulk", `[]`, 504)
+	if !strings.Contains(r.Body.String(), `"accepted":1`) {
+		t.Fatal(r.Body.String())
+	}
+}

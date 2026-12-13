@@ -68,6 +68,17 @@ type Report struct {
 	Total         float64            `json:"total"`
 }
 
+type ImportError struct {
+	Index int    `json:"index"`
+	Error string `json:"error"`
+}
+
+type ImportSummary struct {
+	Accepted int64         `json:"accepted"`
+	Rejected int64         `json:"rejected"`
+	Errors   []ImportError `json:"errors"`
+}
+
 // Writes holds a category lock for the whole budget check and insert.
 type Writes interface {
 	Budget(context.Context, string, string) (Budget, bool, error)
@@ -86,6 +97,7 @@ type Repository interface {
 
 type API interface {
 	AddTransaction(context.Context, string, Transaction) (Transaction, error)
+	BulkImport(context.Context, string, []Transaction, int) (ImportSummary, error)
 	ListTransactions(context.Context, string) ([]Transaction, error)
 	SetBudget(context.Context, string, Budget) (Budget, error)
 	ListBudgets(context.Context, string) ([]Budget, error)

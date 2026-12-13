@@ -1,0 +1,26 @@
+syntax = "proto3";
+package ledger.v1;
+option go_package = "cashcraft/ledger/ledger/v1;ledgerv1";
+
+message Transaction { int64 id = 1; double amount = 2; string category = 3; string description = 4; string date = 5; }
+message Budget { string category = 1; double limit = 2; }
+message CreateTransactionRequest { string user = 1; Transaction transaction = 2; }
+message CreateBudgetRequest { string user = 1; Budget budget = 2; }
+message ListTransactionsRequest { string user = 1; }
+message ListBudgetsRequest { string user = 1; }
+message ListTransactionsResponse { repeated Transaction transactions = 1; }
+message ListBudgetsResponse { repeated Budget budgets = 1; }
+message ReportSummaryRequest { string user = 1; string from = 2; string to = 3; }
+message ReportSummaryResponse { map<string, double> categories = 1; map<string, double> budget_percent = 2; double total = 3; }
+message BulkImportRequest { string user = 1; repeated Transaction transactions = 2; int32 workers = 3; }
+message ImportError { int32 index = 1; string error = 2; }
+message BulkImportResponse { int64 accepted = 1; int64 rejected = 2; repeated ImportError errors = 3; }
+
+service LedgerService {
+  rpc AddTransaction(CreateTransactionRequest) returns (Transaction);
+  rpc ListTransactions(ListTransactionsRequest) returns (ListTransactionsResponse);
+  rpc SetBudget(CreateBudgetRequest) returns (Budget);
+  rpc ListBudgets(ListBudgetsRequest) returns (ListBudgetsResponse);
+  rpc GetReportSummary(ReportSummaryRequest) returns (ReportSummaryResponse);
+  rpc BulkImport(BulkImportRequest) returns (BulkImportResponse);
+}
