@@ -18,11 +18,12 @@ type Service struct {
 	cache     domain.Cache
 	mu        sync.Mutex
 	versions  map[string]uint64
+	budgetVersions map[string]uint64
 	namespace string
 }
 
 func New(repo domain.Repository, cache domain.Cache) *Service {
-	return &Service{repo: repo, cache: cache, versions: make(map[string]uint64), namespace: fmt.Sprint(time.Now().UnixNano())}
+	return &Service{repo: repo, cache: cache, versions: make(map[string]uint64), budgetVersions: make(map[string]uint64), namespace: fmt.Sprint(time.Now().UnixNano())}
 }
 
 func (s *Service) changed(user string) {
@@ -67,12 +68,45 @@ func (s *Service) SetBudget(ctx context.Context, user string, b domain.Budget) (
 	err := s.repo.WithCategory(ctx, user, b.Category, func(store domain.Writes) error { return store.Upsert(ctx, user, b) })
 	if err == nil {
 		s.changed(user)
+		s.mu.Lock()
+		s.budgetVersions[user]++
+		s.mu.Unlock()
 	}
 	return b, err
 }
 
+type budgetCache interface {
+	GetBudgets(context.Context, string) ([]domain.Budget, bool)
+	PutBudgets(context.Context, string, []domain.Budget)
+}
+
 func (s *Service) ListBudgets(ctx context.Context, user string) ([]domain.Budget, error) {
-	return s.repo.Budgets(ctx, user)
+	cache, ok := s.cache.(budgetCache)
+	if !ok {
+		return s.repo.Budgets(ctx, user)
+	}
+	s.mu.Lock()
+	version := s.budgetVersions[user]
+	keyParts, _ := json.Marshal([]any{s.namespace, user, version})
+	s.mu.Unlock()
+	key := "budgets:all:" + string(keyParts)
+	if budgets, found := cache.GetBudgets(ctx, key); found && ctx.Err() == nil {
+		log.Print("budgets cache hit")
+		return budgets, nil
+	}
+	log.Print("budgets cache miss")
+	budgets, err := s.repo.Budgets(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	current := s.budgetVersions[user]
+	s.mu.Unlock()
+	// Cache only a snapshot whose budget version did not change during the DB read.
+	if version == current && ctx.Err() == nil {
+		cache.PutBudgets(ctx, key, budgets)
+	}
+	return budgets, nil
 }
 func (s *Service) ListTransactions(ctx context.Context, user string) ([]domain.Transaction, error) {
 	return s.repo.Transactions(ctx, user)

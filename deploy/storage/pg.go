@@ -68,6 +68,32 @@ func App(ctx context.Context) (domain.API, func(), error) {
 
 type Cache struct{ Client *redis.Client }
 
+func (c Cache) GetBudgets(ctx context.Context, key string) ([]domain.Budget, bool) {
+	data, err := c.Client.Get(ctx, key).Bytes()
+	if err != nil {
+		if !errors.Is(err, redis.Nil) {
+			log.Printf("Redis GET budgets: %v", err)
+		}
+		return nil, false
+	}
+	var budgets []domain.Budget
+	if err := json.Unmarshal(data, &budgets); err != nil {
+		log.Printf("Redis decode budgets: %v", err)
+		return nil, false
+	}
+	return budgets, true
+}
+
+func (c Cache) PutBudgets(ctx context.Context, key string, budgets []domain.Budget) {
+	data, err := json.Marshal(budgets)
+	if err == nil {
+		err = c.Client.Set(ctx, key, data, 20*time.Second).Err()
+	}
+	if err != nil {
+		log.Printf("Redis SET budgets: %v", err)
+	}
+}
+
 func (c Cache) Get(ctx context.Context, key string) (domain.Report, bool) {
 	var report domain.Report
 	data, err := c.Client.Get(ctx, key).Bytes()
