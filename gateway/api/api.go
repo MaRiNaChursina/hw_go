@@ -85,6 +85,7 @@ func NewWithAuth(ledger domain.API, timeout time.Duration, auth Auth) http.Handl
 	})
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := ledger.ListBudgets(r.Context(), "demo"); err != nil {
+				log.Printf("readiness: Ledger ListBudgets failed: %v", err)
 			fail(w, http.StatusServiceUnavailable, "ledger unavailable")
 			return
 		}

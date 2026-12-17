@@ -13,10 +13,20 @@ type Store struct {
 	nextID       int64
 	transactions map[string][]domain.Transaction
 	budgets      map[string]map[string]domain.Budget
+	versions     map[string]uint64
 }
 
 func New() *Store {
-	return &Store{transactions: map[string][]domain.Transaction{}, budgets: map[string]map[string]domain.Budget{}}
+	return &Store{transactions: map[string][]domain.Transaction{}, budgets: map[string]map[string]domain.Budget{}, versions: map[string]uint64{}}
+}
+
+func (s *Store) CacheVersion(ctx context.Context, user, scope string) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return s.versions[user+":"+scope], nil
 }
 
 func (s *Store) WithCategory(ctx context.Context, user, category string, f func(domain.Writes) error) error {
@@ -25,7 +35,12 @@ func (s *Store) WithCategory(ctx context.Context, user, category string, f func(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return f(writer{s})
+	if err := f(writer{s}); err != nil {
+		return err
+	}
+	s.versions[user+":report"]++
+	s.versions[user+":budgets"]++
+	return nil
 }
 
 type writer struct{ store *Store }

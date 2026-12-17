@@ -30,11 +30,10 @@ services:
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      METRICS_PORT: ${METRICS_PORT:-9090}
       LEDGER_PORT: ${LEDGER_PORT:-50051}
     depends_on:
       db:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     stop_grace_period: 15s
   gateway:

@@ -16,20 +16,23 @@ import (
 type Service struct {
 	repo      domain.Repository
 	cache     domain.Cache
-	mu        sync.Mutex
-	versions  map[string]uint64
-	budgetVersions map[string]uint64
-	namespace string
 }
 
 func New(repo domain.Repository, cache domain.Cache) *Service {
-	return &Service{repo: repo, cache: cache, versions: make(map[string]uint64), budgetVersions: make(map[string]uint64), namespace: fmt.Sprint(time.Now().UnixNano())}
+	return &Service{repo: repo, cache: cache}
 }
 
-func (s *Service) changed(user string) {
-	s.mu.Lock()
-	s.versions[user]++
-	s.mu.Unlock()
+type versionedRepository interface {
+	CacheVersion(context.Context, string, string) (uint64, error)
+}
+
+func (s *Service) cacheVersion(ctx context.Context, user, scope string) (uint64, bool, error) {
+	repo, ok := s.repo.(versionedRepository)
+	if !ok {
+		return 0, false, nil
+	}
+	version, err := repo.CacheVersion(ctx, user, scope)
+	return version, true, err
 }
 
 func (s *Service) AddTransaction(ctx context.Context, user string, tx domain.Transaction) (created domain.Transaction, err error) {
@@ -54,9 +57,6 @@ func (s *Service) AddTransaction(ctx context.Context, user string, tx domain.Tra
 		created, err = store.Insert(ctx, user, tx)
 		return err
 	})
-	if err == nil {
-		s.changed(user)
-	}
 	return
 }
 
@@ -66,12 +66,6 @@ func (s *Service) SetBudget(ctx context.Context, user string, b domain.Budget) (
 		return b, fmt.Errorf("%w: %s", domain.ErrInvalid, err)
 	}
 	err := s.repo.WithCategory(ctx, user, b.Category, func(store domain.Writes) error { return store.Upsert(ctx, user, b) })
-	if err == nil {
-		s.changed(user)
-		s.mu.Lock()
-		s.budgetVersions[user]++
-		s.mu.Unlock()
-	}
 	return b, err
 }
 
@@ -85,10 +79,14 @@ func (s *Service) ListBudgets(ctx context.Context, user string) ([]domain.Budget
 	if !ok {
 		return s.repo.Budgets(ctx, user)
 	}
-	s.mu.Lock()
-	version := s.budgetVersions[user]
-	keyParts, _ := json.Marshal([]any{s.namespace, user, version})
-	s.mu.Unlock()
+	version, supported, err := s.cacheVersion(ctx, user, "budgets")
+	if err != nil {
+		return nil, err
+	}
+	if !supported {
+		return s.repo.Budgets(ctx, user)
+	}
+	keyParts, _ := json.Marshal([]any{user, version})
 	key := "budgets:all:" + string(keyParts)
 	if budgets, found := cache.GetBudgets(ctx, key); found && ctx.Err() == nil {
 		log.Print("budgets cache hit")
@@ -99,9 +97,10 @@ func (s *Service) ListBudgets(ctx context.Context, user string) ([]domain.Budget
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	current := s.budgetVersions[user]
-	s.mu.Unlock()
+	current, _, err := s.cacheVersion(ctx, user, "budgets")
+	if err != nil {
+		return nil, err
+	}
 	// Cache only a snapshot whose budget version did not change during the DB read.
 	if version == current && ctx.Err() == nil {
 		cache.PutBudgets(ctx, key, budgets)
@@ -118,11 +117,13 @@ func (s *Service) Summary(ctx context.Context, user, from, to string) (domain.Re
 	if fromErr != nil || toErr != nil || fromDate.After(toDate) {
 		return domain.Report{}, fmt.Errorf("%w: expected YYYY-MM-DD dates with from <= to", domain.ErrInvalid)
 	}
-	s.mu.Lock()
-	keyParts, _ := json.Marshal([]any{s.namespace, user, from, to, s.versions[user]})
-	s.mu.Unlock()
+	version, supported, err := s.cacheVersion(ctx, user, "report")
+	if err != nil {
+		return domain.Report{}, err
+	}
+	keyParts, _ := json.Marshal([]any{user, from, to, version})
 	key := "report:summary:" + string(keyParts)
-	if s.cache != nil {
+	if s.cache != nil && supported {
 		if report, ok := s.cache.Get(ctx, key); ok && ctx.Err() == nil {
 			log.Print("report cache hit")
 			return report, nil
@@ -130,13 +131,24 @@ func (s *Service) Summary(ctx context.Context, user, from, to string) (domain.Re
 		log.Print("report cache miss")
 	}
 	report, err := s.calculate(ctx, user, from, to)
-	if err == nil && s.cache != nil {
-		s.cache.Put(ctx, key, report)
+	if err == nil && s.cache != nil && supported {
+		current, _, versionErr := s.cacheVersion(ctx, user, "report")
+		if versionErr != nil {
+			return domain.Report{}, versionErr
+		}
+		if version == current && ctx.Err() == nil {
+			s.cache.Put(ctx, key, report)
+		}
 	}
 	return report, err
 }
 
 func (s *Service) calculate(ctx context.Context, user, from, to string) (domain.Report, error) {
+	if repo, ok := s.repo.(interface {
+		SnapshotReport(context.Context, string, string, string) (domain.Report, error)
+	}); ok {
+		return repo.SnapshotReport(ctx, user, from, to)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() {

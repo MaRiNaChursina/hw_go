@@ -90,3 +90,15 @@ docker run --rm --mount "type=bind,source=$($PWD.Path),target=/src" -w /src gola
 ```
 
 Команда требует доступа Docker к интернету при первой загрузке зависимостей. Сохраните сгенерированные `go.sum` и `.pb.go` в репозитории. В проекте есть табличные тесты валидации домена, HTTP-тесты и тесты конкурентного импорта с отменой.
+
+## Порядок запуска с миграциями
+
+```powershell
+cp .env.example .env
+docker compose up -d db
+docker compose run --rm --no-deps --entrypoint /app/gateway gateway up
+docker compose up -d --build
+Invoke-RestMethod http://localhost:8080/ready
+```
+
+Миграции Goose применяются до запуска Ledger и Gateway. Интеграционный тест Redis находится в scripts/test-redis-integration.sh.
